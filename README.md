@@ -22,13 +22,12 @@ Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct w
 | **Driller** | 10% | 64.5% | **74.8%** |
 | | 15% | 78.7% | **85.6%** |
 | | 20% | 85.3% | **90.5%** |
-| **Speed** | Ape | 9.3 FPS | **19.5 FPS** |
-| | Driller | 9.2 FPS | **16.3 FPS** |
 
 ### Key finding: accuracy vs. speed
 
 - **On ape and driller, YOLOv5-6D wins on both accuracy and speed.** It is 0.4 to 10 percentage points more accurate at every threshold and runs about 2× faster.
 - **CASAPose's strength is heavy occlusion.** On the more occluded LM-O objects it is clearly ahead at 20%: duck 69.0% vs 10.3%, can 86.9% vs 41.8%, holepuncher 81.5% vs 67.8% (full logs in the zips below). Every visible pixel of the object votes for its keypoints, so partial views still give a usable pose.
+- **Also from the blender videos, YOLOv5-6D would not be able to detect the object at certain angles.
 - **For real-time use, YOLOv5-6D is the better fit.** At roughly twice the frame rate, its estimate updates more often and follows the moving object more smoothly in the live Blender loop.
 - **For PBVS this is a trade-off.** CASAPose suits slower, precise grasps in clutter. YOLOv5-6D suits control loops that need frequent pose updates on objects that are mostly visible.
 
@@ -51,7 +50,6 @@ Breaking each estimate into translation along the camera axes and rotation shows
 ### Possible improvements
 
 **Depth (both models)**
-- **Use the depth image.** LM-O includes depth maps. Refining each pose against the depth map with ICP would remove most of the depth error, since RGB-only methods have to infer distance from the object's apparent size.
 - **Add a refinement stage.** A render-and-compare refiner (such as DeepIM or CosyPose) iteratively corrects the pose and is particularly effective along depth.
 - **Refine the PnP solution.** Run RANSAC to reject bad keypoints, then a Levenberg-Marquardt refinement over all inliers, instead of a single PnP solve.
 - **Use higher input resolution for small objects.** A one-pixel keypoint error on a small, distant object becomes a large depth error.
