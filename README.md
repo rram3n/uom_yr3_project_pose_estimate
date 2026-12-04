@@ -12,41 +12,43 @@ This project benchmarks two learning-based 6D object pose estimators, **CASAPose
 
 ## Key results
 
-Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct when its ADD error is under 10% of the object's diameter.
+Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct when its ADD error is within 20% of the object's diameter.
 
 | Object | CASAPose | YOLOv5-6D |
 |---|---|---|
-| Ape | 39.7% | 40.1% |
-| Can | **74.9%** | 32.4% |
-| Driller | 64.5% | **74.8%** |
-| Duck | **39.7%** | 6.1% |
-| Holepuncher | **46.6%** | 34.0% |
-| **Mean** | **53.1%** | 37.5% |
+| Ape | 66.4% | **74.8%** |
+| Can | **86.9%** | 41.8% |
+| Driller | 85.3% | **90.5%** |
+| Duck | **69.0%** | 10.3% |
+| Holepuncher | **81.5%** | 67.8% |
+| **Mean** | **77.8%** | 57.0% |
 | **Average speed** | 9.2 FPS | **17.2 FPS** |
 
-- **CASAPose** is more accurate overall and much more robust under heavy occlusion (duck, can).
-- **YOLOv5-6D** runs about 1.9× faster and gave the best single-object result (driller).
-- For PBVS this is a direct trade-off: CASAPose suits slower, precise grasps in clutter, YOLOv5-6D suits higher-rate control loops on less occluded objects.
+### Key finding: accuracy vs. speed
+
+- **CASAPose is the more accurate model.** It averages 77.8% against 57.0% and holds up far better when objects are heavily occluded (duck, can, holepuncher), because every visible pixel of the object votes for its keypoints, while YOLOv5-6D regresses them directly from the detection.
+- **YOLOv5-6D is better for real-time use.** It runs about 1.9× faster, so in the live Blender loop its estimate updates more often and follows the moving object more smoothly. It is also slightly more accurate on the less occluded ape and driller.
+- **For PBVS this is a direct trade-off.** CASAPose suits slower, precise grasps in clutter. YOLOv5-6D suits control loops that need frequent pose updates.
 
 <details>
 <summary>How the numbers were computed</summary>
 
-- Accuracy = correct poses / frames processed, from each model's `pose_errors.txt` summary.
-- Object diameter is taken from the object's 3D bounding box.
-- FPS is the mean per-frame inference rate from each run's `timing.txt`.
+- Accuracy = correct poses / frames processed. A pose is correct when its ADD error is within 20% of the object diameter, taken from the object's 3D bounding box.
+- For YOLOv5-6D, the ape and driller figures come from the 20% runs. The can, duck and holepuncher runs were logged at 10%, so their 20% figures are recalculated from the per-frame ADD errors in the same logs with the same rule. That rule reproduces the logged ape and driller results exactly.
+- FPS is the mean per-frame inference rate from each run's timing log.
 - CASAPose uses one multi-object network (8 objects). YOLOv5-6D uses one trained network per object.
 - The two models processed slightly different numbers of frames for some objects (for example ape: 1104 vs 917).
+- Full per-frame logs (pose errors, timing and estimated poses for every frame, at 10%, 15% and 20%) are in [`casapose/output_report/full_set_tests_good_error.zip`](casapose/output_report/full_set_tests_good_error.zip) and [`YOLOv5-6D-Pose/output/full_set_tests_good_error.zip`](YOLOv5-6D-Pose/output/full_set_tests_good_error.zip). The result images are left out to keep the zips small enough for GitHub.
 </details>
 
 ### Example outputs
 
-| CASAPose, driller | YOLOv5-6D, driller |
-|---|---|
-| <img src="docs/media/casapose_driller.jpg" width="400" alt="CASAPose estimated and ground-truth boxes on the driller"> | <img src="docs/media/yolov5_driller.jpg" width="400" alt="YOLOv5-6D estimated and ground-truth boxes on the driller"> |
-| **YOLOv5-6D, holepuncher** | **YOLOv5-6D, ape** |
-| <img src="docs/media/yolov5_holepuncher.jpg" width="400" alt="YOLOv5-6D result on the holepuncher"> | <img src="docs/media/yolov5_ape.jpg" width="400" alt="YOLOv5-6D result on the ape"> |
+The same LM-O frames run through both models. Each image shows the estimated 3D bounding box and pose axes against the ground truth.
 
-Each image shows the estimated 3D bounding box and pose axes against the ground truth on the same frame.
+| | CASAPose | YOLOv5-6D |
+|---|---|---|
+| **Driller** | <img src="docs/media/casapose_driller.jpg" width="400" alt="CASAPose result on the driller"> | <img src="docs/media/yolov5_driller.jpg" width="400" alt="YOLOv5-6D result on the driller, same frame"> |
+| **Ape** | <img src="docs/media/casapose_ape.jpg" width="400" alt="CASAPose result on the ape"> | <img src="docs/media/yolov5_ape.jpg" width="400" alt="YOLOv5-6D result on the ape, same frame"> |
 
 ## What I built
 
@@ -69,6 +71,8 @@ Both scripts:
 ### 2. Blender simulation loop
 
 A Blender scene (`casapose/DATAPATH/lmo_blender_drill2/drill_only.blend`) holds the LINEMOD driller and a camera matched to the models' 640 × 480 input. A script inside the `.blend` file renders the camera view to `live_stream.jpg` at 5 FPS, and the real-time scripts read that frame, estimate the pose and draw it live. Moving the object in Blender updates the estimate immediately, as in the GIFs above.
+
+**Why 5 FPS:** Blender's renderer and the pose network ran on the same laptop and shared its GPU. Rendering faster than 5 FPS left too little GPU time for inference, so 5 FPS was the highest rate the hardware could sustain while keeping both running. The render rate is set by `fps` in the script inside the `.blend` file and can be raised on a faster machine.
 
 | File | What it does |
 |---|---|
@@ -94,13 +98,15 @@ Third_Year_Project/
 │   ├── test_inference_lmo_report.py
 │   ├── test_inference_blender*.py
 │   ├── blender_python_scripts/
+│   ├── output_report/            # Per-frame LM-O result logs (zip)
 │   └── DATAPATH/
 │       ├── lmo_report_test/      # LM-O test images used for the report
 │       └── lmo_blender_drill2/   # Blender scene and sample renders
 ├── YOLOv5-6D-Pose/               # YOLOv5-6D (original) + my evaluation and Blender scripts
 │   ├── detect_lmo_report.py
 │   ├── detect_blender*.py
-│   └── blender/
+│   ├── blender/
+│   └── output/                   # Per-frame LM-O result logs (zip)
 └── docs/media/                   # Images and GIFs used in this README
 ```
 
