@@ -1,31 +1,146 @@
-# Comparative Analysis of 6D Pose Estimation for Visual Servoing: CASAPose vs. YOLOv5-6D
+# 6D Pose Estimation for Visual Servoing: CASAPose vs. YOLOv5-6D
 
-This repository presents a comparative analysis of two modern 6D pose estimation algorithms—**CASAPose** and **YOLOv5-6D**—within the context of position-based visual servoing (PBVS). The models are evaluated on a subset of the LINEMOD dataset, with a focus on pose estimation accuracy, inference speed (FPS), and robustness to object variation and occlusion. The final aim is to assess the suitability of these models for real-time robotic manipulation.
+Final-year project, BEng, The University of Manchester (2024–25).
 
-CASAPose is a dense correspondence-based model that excels in occluded or complex visual conditions, while YOLOv5-6D is a lightweight and fast keypoint-based detector better suited for time-constrained applications. This repository contains the scripts, configuration files, and evaluation metrics used for running both models and reproducing the results.
+This project benchmarks two learning-based 6D object pose estimators, **CASAPose** and **YOLOv5-6D**, for use in a position-based visual servoing (PBVS) grasping pipeline. I built a common evaluation pipeline for both models on the LINEMOD-Occluded test set, and a Blender simulation loop that renders a live scene and runs pose estimation on it in real time.
 
-## Implementation
+<p align="center">
+  <img src="docs/media/casapose_blender_live.gif" width="49%" alt="CASAPose running live on frames rendered by Blender">
+  <img src="docs/media/yolov5_blender_live.gif" width="49%" alt="YOLOv5-6D running live on frames rendered by Blender">
+</p>
+<p align="center"><em>Live pose estimation on a Blender-rendered scene. Left: CASAPose. Right: YOLOv5-6D.</em></p>
 
-To ensure environment reproducibility and dependency isolation, it is recommended to create **separate Conda environments** for each model using the instructions provided in their respective folders.
+## Key results
 
-### 1. Clone the Repository
+Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct when its ADD error is under 10% of the object's diameter.
+
+| Object | CASAPose | YOLOv5-6D |
+|---|---|---|
+| Ape | 39.7% | 40.1% |
+| Can | **74.9%** | 32.4% |
+| Driller | 64.5% | **74.8%** |
+| Duck | **39.7%** | 6.1% |
+| Holepuncher | **46.6%** | 34.0% |
+| **Mean** | **53.1%** | 37.5% |
+| **Average speed** | 9.2 FPS | **17.2 FPS** |
+
+- **CASAPose** is more accurate overall and much more robust under heavy occlusion (duck, can).
+- **YOLOv5-6D** runs about 1.9× faster and gave the best single-object result (driller).
+- For PBVS this is a direct trade-off: CASAPose suits slower, precise grasps in clutter, YOLOv5-6D suits higher-rate control loops on less occluded objects.
+
+<details>
+<summary>How the numbers were computed</summary>
+
+- Accuracy = correct poses / frames processed, from each model's `pose_errors.txt` summary.
+- Object diameter is taken from the object's 3D bounding box.
+- FPS is the mean per-frame inference rate from each run's `timing.txt`.
+- CASAPose uses one multi-object network (8 objects). YOLOv5-6D uses one trained network per object.
+- The two models processed slightly different numbers of frames for some objects (for example ape: 1104 vs 917).
+</details>
+
+### Example outputs
+
+| CASAPose, driller | YOLOv5-6D, driller |
+|---|---|
+| <img src="docs/media/casapose_driller.jpg" width="400" alt="CASAPose estimated and ground-truth boxes on the driller"> | <img src="docs/media/yolov5_driller.jpg" width="400" alt="YOLOv5-6D estimated and ground-truth boxes on the driller"> |
+| **YOLOv5-6D, holepuncher** | **YOLOv5-6D, ape** |
+| <img src="docs/media/yolov5_holepuncher.jpg" width="400" alt="YOLOv5-6D result on the holepuncher"> | <img src="docs/media/yolov5_ape.jpg" width="400" alt="YOLOv5-6D result on the ape"> |
+
+Each image shows the estimated 3D bounding box and pose axes against the ground truth on the same frame.
+
+## What I built
+
+The two models come from their original authors (see [Credits](#credits)). Everything below is my own work on top of them.
+
+### 1. Common evaluation pipeline for both models
+
+| File | What it does |
+|---|---|
+| [`casapose/test_inference_lmo_report.py`](casapose/test_inference_lmo_report.py) | Runs CASAPose over the LM-O test set and produces the report metrics |
+| [`YOLOv5-6D-Pose/detect_lmo_report.py`](YOLOv5-6D-Pose/detect_lmo_report.py) | Same evaluation for YOLOv5-6D, so both models are scored identically |
+
+Both scripts:
+- read LM-O ground-truth poses and compare them with each estimate
+- compute ADD error, rotation error (degrees) and translation error (mm) per frame
+- score correctness at 10%, 15% and 20% of the object diameter
+- log per-frame inference time, FPS and failed detections
+- save overlay images with the estimated and ground-truth boxes and pose axes
+
+### 2. Blender simulation loop
+
+A Blender scene (`casapose/DATAPATH/lmo_blender_drill2/drill_only.blend`) holds the LINEMOD driller and a camera matched to the models' 640 × 480 input. A script inside the `.blend` file renders the camera view to `live_stream.jpg` at 5 FPS, and the real-time scripts read that frame, estimate the pose and draw it live. Moving the object in Blender updates the estimate immediately, as in the GIFs above.
+
+| File | What it does |
+|---|---|
+| [`casapose/test_inference_blender_real_time.py`](casapose/test_inference_blender_real_time.py) | Live CASAPose inference on the Blender stream |
+| [`YOLOv5-6D-Pose/detect_blender_real_time.py`](YOLOv5-6D-Pose/detect_blender_real_time.py) | Live YOLOv5-6D inference on the same stream |
+| [`casapose/test_inference_blender.py`](casapose/test_inference_blender.py) | Batch CASAPose inference on saved Blender renders |
+| [`YOLOv5-6D-Pose/detect_blender.py`](YOLOv5-6D-Pose/detect_blender.py) | Batch YOLOv5-6D inference on saved Blender renders |
+| [`casapose/blender_python_scripts/`](casapose/blender_python_scripts/) | Run inside Blender: export the camera intrinsic and extrinsic matrices and the object's pose |
+| [`casapose/validate_blender_3D_to_2D_projection.py`](casapose/validate_blender_3D_to_2D_projection.py) | Checks the Blender-to-OpenCV camera convention by projecting known 3D points into the rendered image |
+| [`YOLOv5-6D-Pose/blender/blender_camera.json`](YOLOv5-6D-Pose/blender/blender_camera.json) | Blender camera intrinsics in YOLOv5-6D's format |
+
+### 3. Smaller changes to the original code
+
+- Added a `draw_axes` helper to CASAPose's `casapose/utils/draw_utils.py` to draw pose axes on images.
+- Set up separate, reproducible Conda environments for each model (`casapose/environment.yml`, `YOLOv5-6D-Pose/requirements_gpu.txt`).
+- Added an SSL certificate helper (`casapose/util_scripts/certificates.py`) for the pretrained-model download.
+
+## Repository structure
+
+```
+Third_Year_Project/
+├── casapose/                     # CASAPose (original) + my evaluation and Blender scripts
+│   ├── test_inference_lmo_report.py
+│   ├── test_inference_blender*.py
+│   ├── blender_python_scripts/
+│   └── DATAPATH/
+│       ├── lmo_report_test/      # LM-O test images used for the report
+│       └── lmo_blender_drill2/   # Blender scene and sample renders
+├── YOLOv5-6D-Pose/               # YOLOv5-6D (original) + my evaluation and Blender scripts
+│   ├── detect_lmo_report.py
+│   ├── detect_blender*.py
+│   └── blender/
+└── docs/media/                   # Images and GIFs used in this README
+```
+
+## Running it
+
+Each model has its own Conda environment. Follow the setup in [`casapose/README.md`](casapose/README.md) and [`YOLOv5-6D-Pose/README.md`](YOLOv5-6D-Pose/README.md).
+
 ```bash
 git clone https://github.com/rram3n/uom_yr3_project_pose_estimate.git
 ```
 
-### 2. Set up Conda Envrionment
-
-Please follow the setup instructions in each folder to setup the models individually.
-
-### 3. Producing Inference Results
+**LM-O evaluation**
 ```bash
 cd casapose
 conda activate casapose
 python test_inference_lmo_report.py
 ```
-for YOLOv5-6D:
 ```bash
 cd YOLOv5-6D-Pose
 conda activate yolov5-6d
 python detect_lmo_report.py
 ```
+
+**Live Blender demo**
+1. Open `casapose/DATAPATH/lmo_blender_drill2/drill_only.blend` in Blender 4.3 and run the live-render script from its Text Editor. It starts writing `live_stream.jpg` next to the `.blend` file.
+2. In a second terminal, run one of the real-time scripts:
+   ```bash
+   cd casapose && conda activate casapose && python test_inference_blender_real_time.py
+   ```
+   ```bash
+   cd YOLOv5-6D-Pose && conda activate yolov5-6d && python detect_blender_real_time.py
+   ```
+3. Move or rotate the driller in Blender and watch the estimate follow it. Press `q` to quit.
+
+**Data and weights:** the LINEMOD datasets are too large for GitHub and are kept as zips outside the repo. Download LINEMOD and the pretrained weights from the original projects linked below.
+
+## Credits
+
+- **CASAPose**: N. Gard, A. Hilsmann, P. Eisert, *CASAPose: Class-Adaptive and Semantic-Aware Multi-Object Pose Estimation*, BMVC 2022. [Project page](https://bmvc2022.mpi-inf.mpg.de/899/) · [Paper](https://iphome.hhi.de/gard/papers/bmvc2022_gard_hilsmann_eisert.pdf)
+- **YOLOv5-6D-Pose**: C. Viviers et al. [github.com/cviviers/YOLOv5-6D-Pose](https://github.com/cviviers/YOLOv5-6D-Pose)
+- **LINEMOD / LINEMOD-Occluded** datasets, via the [BOP benchmark](https://bop.felk.cvut.cz/datasets/)
+
+Each model folder keeps its original license.

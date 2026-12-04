@@ -264,3 +264,5 @@ fabric.properties
 # dev stuff
 temp/
 runs/
+# Zipped datasets (too large for GitHub, share via a Release)
+data/*.zip
