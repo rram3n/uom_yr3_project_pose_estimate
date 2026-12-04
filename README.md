@@ -12,33 +12,67 @@ This project benchmarks two learning-based 6D object pose estimators, **CASAPose
 
 ## Key results
 
-Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct when its ADD error is within 20% of the object's diameter.
+Evaluated on the LINEMOD-Occluded (LM-O) test images. A pose counts as correct when its ADD error is within the given percentage of the object's diameter: 10% is the strictest test, 20% the most lenient.
 
-| Object | CASAPose | YOLOv5-6D |
-|---|---|---|
-| Ape | 66.4% | **74.8%** |
-| Can | **86.9%** | 41.8% |
-| Driller | 85.3% | **90.5%** |
-| Duck | **69.0%** | 10.3% |
-| Holepuncher | **81.5%** | 67.8% |
-| **Mean** | **77.8%** | 57.0% |
-| **Average speed** | 9.2 FPS | **17.2 FPS** |
+| Object | Threshold | CASAPose | YOLOv5-6D |
+|---|---|---|---|
+| **Ape** | 10% | 39.7% | **40.1%** |
+| | 15% | 56.3% | **61.5%** |
+| | 20% | 66.4% | **74.8%** |
+| **Driller** | 10% | 64.5% | **74.8%** |
+| | 15% | 78.7% | **85.6%** |
+| | 20% | 85.3% | **90.5%** |
+| **Speed** | Ape | 9.3 FPS | **19.5 FPS** |
+| | Driller | 9.2 FPS | **16.3 FPS** |
 
 ### Key finding: accuracy vs. speed
 
-- **CASAPose is the more accurate model.** It averages 77.8% against 57.0% and holds up far better when objects are heavily occluded (duck, can, holepuncher), because every visible pixel of the object votes for its keypoints, while YOLOv5-6D regresses them directly from the detection.
-- **YOLOv5-6D is better for real-time use.** It runs about 1.9× faster, so in the live Blender loop its estimate updates more often and follows the moving object more smoothly. It is also slightly more accurate on the less occluded ape and driller.
-- **For PBVS this is a direct trade-off.** CASAPose suits slower, precise grasps in clutter. YOLOv5-6D suits control loops that need frequent pose updates.
+- **On ape and driller, YOLOv5-6D wins on both accuracy and speed.** It is 0.4 to 10 percentage points more accurate at every threshold and runs about 2× faster.
+- **CASAPose's strength is heavy occlusion.** On the more occluded LM-O objects it is clearly ahead at 20%: duck 69.0% vs 10.3%, can 86.9% vs 41.8%, holepuncher 81.5% vs 67.8% (full logs in the zips below). Every visible pixel of the object votes for its keypoints, so partial views still give a usable pose.
+- **For real-time use, YOLOv5-6D is the better fit.** At roughly twice the frame rate, its estimate updates more often and follows the moving object more smoothly in the live Blender loop.
+- **For PBVS this is a trade-off.** CASAPose suits slower, precise grasps in clutter. YOLOv5-6D suits control loops that need frequent pose updates on objects that are mostly visible.
+
+### Where the error comes from
+
+Breaking each estimate into translation along the camera axes and rotation shows that **depth is the main source of error for both models**. The table gives medians over all frames.
+
+| | CASAPose ape | YOLOv5-6D ape | CASAPose driller | YOLOv5-6D driller |
+|---|---|---|---|---|
+| Sideways error (x / y) | 4.1 / 3.6 mm | 3.5 / 3.2 mm | 4.3 / 4.2 mm | 2.9 / 3.3 mm |
+| **Depth error (z)** | **15.6 mm** | **16.4 mm** | **18.6 mm** | **14.4 mm** |
+| Share of translation error along depth | 85% | 90% | 88% | 88% |
+| Rotation error | 7.4° | 4.3° | 3.7° | 3.2° |
+| Frames with rotation error > 15° | 19.2% | 2.7% | 6.2% | 3.6% |
+
+- **Depth dominates.** Depth error is 4 to 5 times the sideways error, about 2% of the object's distance from the camera. Translation accounts for over 90% of the ADD error, so getting depth right matters more than orientation.
+- **CASAPose has large depth outliers and a bias.** Its mean depth error (43 to 49 mm) is far above its median, and it tends to place objects too far from the camera (mean +30 to +35 mm). YOLOv5-6D's depth errors are smaller and less biased.
+- **Orientation is mostly good, but CASAPose has a long tail on the ape.** Typical rotation error is 3° to 7°, but 19% of CASAPose's ape frames are off by more than 15°. The ape is small and lightly textured, so a few wrong keypoint votes can flip the estimated orientation.
+
+### Possible improvements
+
+**Depth (both models)**
+- **Use the depth image.** LM-O includes depth maps. Refining each pose against the depth map with ICP would remove most of the depth error, since RGB-only methods have to infer distance from the object's apparent size.
+- **Add a refinement stage.** A render-and-compare refiner (such as DeepIM or CosyPose) iteratively corrects the pose and is particularly effective along depth.
+- **Refine the PnP solution.** Run RANSAC to reject bad keypoints, then a Levenberg-Marquardt refinement over all inliers, instead of a single PnP solve.
+- **Use higher input resolution for small objects.** A one-pixel keypoint error on a small, distant object becomes a large depth error.
+
+**Orientation and outliers**
+- **CASAPose:** filter low-confidence estimates (for example by raising the minimum number of voting pixels), and check the camera intrinsics and object scale to remove the consistent depth bias.
+- **YOLOv5-6D:** predict more keypoints than the 8 bounding-box corners and centroid, and train with occlusion augmentation or synthetic cluttered renders (for example from BlenderProc), since the per-object networks were trained on LINEMOD images, which have little occlusion. This targets its weak results on duck and can.
+
+**For real-time PBVS**
+- **Add temporal filtering.** A Kalman filter over consecutive poses would smooth frame-to-frame jitter and reject single-frame outliers, which helps the slower CASAPose most.
 
 <details>
 <summary>How the numbers were computed</summary>
 
-- Accuracy = correct poses / frames processed. A pose is correct when its ADD error is within 20% of the object diameter, taken from the object's 3D bounding box.
-- For YOLOv5-6D, the ape and driller figures come from the 20% runs. The can, duck and holepuncher runs were logged at 10%, so their 20% figures are recalculated from the per-frame ADD errors in the same logs with the same rule. That rule reproduces the logged ape and driller results exactly.
-- FPS is the mean per-frame inference rate from each run's timing log.
+- Accuracy = correct poses / frames processed. Object diameter is taken from the object's 3D bounding box.
+- The error breakdown uses every frame of the 20% runs. Translation errors are in the camera frame (z = depth). Rotation error is the angle between the estimated and ground-truth rotation matrices.
+- FPS is the mean per-frame inference rate across the three threshold runs for each object.
 - CASAPose uses one multi-object network (8 objects). YOLOv5-6D uses one trained network per object.
-- The two models processed slightly different numbers of frames for some objects (for example ape: 1104 vs 917).
-- Full per-frame logs (pose errors, timing and estimated poses for every frame, at 10%, 15% and 20%) are in [`casapose/output_report/full_set_tests_good_error.zip`](casapose/output_report/full_set_tests_good_error.zip) and [`YOLOv5-6D-Pose/output/full_set_tests_good_error.zip`](YOLOv5-6D-Pose/output/full_set_tests_good_error.zip). The result images are left out to keep the zips small enough for GitHub.
+- The two models processed different numbers of ape frames (1104 vs 917). Both processed all 1200 driller frames.
+- The YOLOv5-6D can, duck and holepuncher figures quoted above were logged at 10% and recalculated at 20% from the per-frame ADD errors with the same rule as the evaluation script.
+- Full per-frame logs (pose errors, timing and estimated poses for every frame) are in [`casapose/output_report/full_set_tests_good_error.zip`](casapose/output_report/full_set_tests_good_error.zip) and [`YOLOv5-6D-Pose/output/full_set_tests_good_error.zip`](YOLOv5-6D-Pose/output/full_set_tests_good_error.zip). The result images are left out to keep the zips small enough for GitHub.
 </details>
 
 ### Example outputs
